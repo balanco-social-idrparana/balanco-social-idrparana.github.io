@@ -79,7 +79,7 @@ relatório — a versão "atual" é a de maior `versao`. A ordem das colunas aba
 | `indice_social` | — | calculado | Média dos coeficientes sociais aplicáveis (ignora `NA`). |
 | `indice_ambiental` | — | calculado | Média dos coeficientes ambientais aplicáveis (ignora `NA`). |
 | `criado_em` | — | gerado | Timestamp do servidor. |
-| `status` | — | gerado | Inicia em `pendente_revisao`. |
+| `status` | — | gerado | `pendente_revisao` no envio; `rascunho` quando salvo sem enviar (não conta no Balanço até o envio final). |
 | `versao` | — | gerado | 1, 2, …; em branco = legado (conta como v1). |
 
 A coluna `versao` é a **última** coluna de `relatorios` e de todas as abas

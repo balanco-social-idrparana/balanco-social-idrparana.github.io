@@ -40,10 +40,12 @@ const textoOpc = (max = MAX_TEXTO_LONGO) =>
   z.string().trim().max(max, `máximo de ${max.toLocaleString('pt-BR')} caracteres`).optional().default('');
 
 /**
- * Garante que a grade contém exatamente uma resposta para cada coeficiente
- * esperado (nenhum faltando, nenhum desconhecido). `NA` conta como resposta.
+ * Garante que a grade só tem coeficientes conhecidos e, com `exigirCompleta`,
+ * uma resposta para cada coeficiente esperado. `NA` conta como resposta.
+ * Os itens faltantes viram UMA mensagem com o total (o react-hook-form guarda
+ * só o primeiro erro por campo); a grade destaca na tela as linhas sem resposta.
  */
-function gradeCompleta(grupos: GrupoGrade[]) {
+function gradeValida(grupos: GrupoGrade[], exigirCompleta: boolean) {
   const esperados = new Set<string>();
   grupos.forEach((g) => g.coeficientes.forEach((c) => esperados.add(g.aspecto + '::' + c)));
   return (itens: ItemGrade[], ctx: z.RefinementCtx) => {
@@ -55,10 +57,13 @@ function gradeCompleta(grupos: GrupoGrade[]) {
       }
       vistos.add(chave);
     }
-    for (const chave of esperados) {
-      if (!vistos.has(chave)) {
-        ctx.addIssue({ code: 'custom', message: `responda todos os itens da grade (faltando: ${chave.split('::')[1]})` });
-      }
+    if (!exigirCompleta) return;
+    const faltando = [...esperados].filter((chave) => !vistos.has(chave)).length;
+    if (faltando > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `${faltando} item(ns) da grade sem resposta (destacados em vermelho) — marque um valor ou "Não se aplica"`,
+      });
     }
   };
 }
@@ -106,65 +111,83 @@ const econDetalheSchema = z.object({
 
 // ─── Schema principal ────────────────────────────────────────────────────────
 
-export const relatorioSchema = z.object({
-  // Identificação
-  email: z.string().trim().email('e-mail inválido').max(254),
-  responsavel: textoObrig('Nome do responsável', 200),
-  titulo: textoObrig('Título da ação ou tecnologia', 300),
-  diretoria_departamento: textoObrig('Diretoria e departamento', 300),
-  programa_projeto: textoObrig('Programa/projeto', 300),
-  coordenacao_equipe: textoObrig('Coordenação/responsável e equipe'),
-  ano_tecnologia: z.string().trim().max(50).optional().default(''),
+/**
+ * Monta o schema do relatório. `completo` = envio final (todos os obrigatórios,
+ * listas com ≥1 item, grades completas). Sem ele = RASCUNHO: só e-mail e título
+ * são exigidos; o resto pode ficar em branco, mas o que foi informado passa
+ * pelas mesmas regras de tamanho/formato (espelha validarRascunho no backend).
+ */
+function criarSchema(completo: boolean) {
+  const texto = (rotulo: string, max = MAX_TEXTO_LONGO) =>
+    completo ? textoObrig(rotulo, max) : textoOpc(max);
+  const lista = <T extends readonly [string, ...string[]]>(opcoes: T, msg: string) =>
+    completo ? z.array(z.enum(opcoes)).min(1, msg) : z.array(z.enum(opcoes)).default([]);
 
-  // Descrição técnica
-  eixos: z.array(z.enum(EIXOS_ESTRATEGICOS)).min(1, 'selecione ao menos um eixo estratégico'),
-  ods: z.array(z.enum(ODS)).min(1, 'selecione ao menos um ODS'),
-  resumo: textoObrig('Resumo descritivo'),
-  abrangencia_geografica: textoObrig('Abrangência geográfica'),
+  return z.object({
+    // Identificação (e-mail e título são obrigatórios até no rascunho)
+    email: z.string().trim().email('e-mail inválido').max(254),
+    responsavel: texto('Nome do responsável', 200),
+    titulo: textoObrig('Título da ação ou tecnologia', 300),
+    diretoria_departamento: texto('Diretoria e departamento', 300),
+    programa_projeto: texto('Programa/projeto', 300),
+    coordenacao_equipe: texto('Coordenação/responsável e equipe'),
+    ano_tecnologia: z.string().trim().max(50).optional().default(''),
 
-  // Impactos gerais
-  impactos_gerais: textoObrig('Impactos gerais na cadeia produtiva ou área'),
+    // Descrição técnica
+    eixos: lista(EIXOS_ESTRATEGICOS, 'selecione ao menos um eixo estratégico'),
+    ods: lista(ODS, 'selecione ao menos um ODS'),
+    resumo: texto('Resumo descritivo'),
+    abrangencia_geografica: texto('Abrangência geográfica'),
 
-  // Econômicos (3.000 é recomendação de UI; validação rígida em 8.000)
-  econ_produtividade: textoObrig('Incremento de produtividade'),
-  econ_reducao_custos: textoObrig('Redução de custos'),
-  econ_expansao_area: textoObrig('Expansão da produção em novas áreas'),
-  econ_agregacao_valor: textoObrig('Agregação de valor'),
-  econ_memoria_calculo: textoObrig('Memória de cálculo'),
-  econ_fontes: textoObrig('Fontes de dados'),
+    // Impactos gerais
+    impactos_gerais: texto('Impactos gerais na cadeia produtiva ou área'),
 
-  // Planilha complementar — Parcerias e impactos econômicos detalhados (opcional;
-  // preencha o que se aplica). Substitui o preenchimento manual da planilha .xlsx.
-  parcerias: z.array(parceriaSchema).max(MAX_PARCERIAS, `máximo de ${MAX_PARCERIAS} parcerias`).default([]),
-  econ_detalhe: econDetalheSchema,
+    // Econômicos (3.000 é recomendação de UI; validação rígida em 8.000)
+    econ_produtividade: texto('Incremento de produtividade'),
+    econ_reducao_custos: texto('Redução de custos'),
+    econ_expansao_area: texto('Expansão da produção em novas áreas'),
+    econ_agregacao_valor: texto('Agregação de valor'),
+    econ_memoria_calculo: texto('Memória de cálculo'),
+    econ_fontes: texto('Fontes de dados'),
 
-  // Sociais (texto + grade)
-  social_emprego_desc: textoObrig('Aspecto Emprego (descrição)'),
-  social_renda_desc: textoObrig('Aspecto Renda (descrição)'),
-  social_bemestar_desc: textoObrig('Aspecto Bem-estar e Saúde (descrição)'),
-  social_gestao_desc: textoObrig('Aspecto Gestão e Administração (descrição)'),
-  social_conclusao: textoObrig('Conclusão dos impactos sociais'),
-  grade_social: z.array(itemGradeSchema).superRefine(gradeCompleta(GRADE_SOCIAL)),
+    // Planilha complementar — Parcerias e impactos econômicos detalhados (opcional;
+    // preencha o que se aplica). Substitui o preenchimento manual da planilha .xlsx.
+    parcerias: z.array(parceriaSchema).max(MAX_PARCERIAS, `máximo de ${MAX_PARCERIAS} parcerias`).default([]),
+    econ_detalhe: econDetalheSchema,
 
-  // Ambientais (texto + grade)
-  amb_eficiencia_desc: textoObrig('Aspecto Eficiência Tecnológica (descrição)'),
-  amb_conservacao_desc: textoObrig('Aspecto Conservação Ambiental (descrição)'),
-  amb_recuperacao_desc: textoObrig('Aspecto Recuperação Ambiental (descrição)'),
-  amb_bemestar_animal_desc: textoObrig('Aspecto Bem-estar e Saúde Animal (descrição)'),
-  amb_qualidade_produto_desc: textoObrig('Aspecto Qualidade do Produto (descrição)'),
-  amb_conclusao: textoObrig('Conclusão dos impactos ambientais'),
-  grade_ambiental: z.array(itemGradeSchema).superRefine(gradeCompleta(GRADE_AMBIENTAL)),
+    // Sociais (texto + grade)
+    social_emprego_desc: texto('Aspecto Emprego (descrição)'),
+    social_renda_desc: texto('Aspecto Renda (descrição)'),
+    social_bemestar_desc: texto('Aspecto Bem-estar e Saúde (descrição)'),
+    social_gestao_desc: texto('Aspecto Gestão e Administração (descrição)'),
+    social_conclusao: texto('Conclusão dos impactos sociais'),
+    grade_social: z.array(itemGradeSchema).default([]).superRefine(gradeValida(GRADE_SOCIAL, completo)),
 
-  // Publicações
-  publicacoes: textoOpc(),
-});
+    // Ambientais (texto + grade)
+    amb_eficiencia_desc: texto('Aspecto Eficiência Tecnológica (descrição)'),
+    amb_conservacao_desc: texto('Aspecto Conservação Ambiental (descrição)'),
+    amb_recuperacao_desc: texto('Aspecto Recuperação Ambiental (descrição)'),
+    amb_bemestar_animal_desc: texto('Aspecto Bem-estar e Saúde Animal (descrição)'),
+    amb_qualidade_produto_desc: texto('Aspecto Qualidade do Produto (descrição)'),
+    amb_conclusao: texto('Conclusão dos impactos ambientais'),
+    grade_ambiental: z.array(itemGradeSchema).default([]).superRefine(gradeValida(GRADE_AMBIENTAL, completo)),
+
+    // Publicações
+    publicacoes: textoOpc(),
+  });
+}
+
+/** Relatório completo (envio final). */
+export const relatorioSchema = criarSchema(true);
+/** Rascunho salvo no servidor: só e-mail e título obrigatórios. */
+export const rascunhoSchema = criarSchema(false);
 
 export type Relatorio = z.output<typeof relatorioSchema>;
 export type RelatorioInput = z.input<typeof relatorioSchema>;
 
 // Constrói as entradas iniciais da grade (sem valor selecionado ainda).
 // O App mantém o estado e só inclui itens já respondidos no submit; a validação
-// `gradeCompleta` exige que todos estejam respondidos no envio.
+// `gradeValida` exige que todos estejam respondidos no envio final.
 export const valoresPadrao: Partial<RelatorioInput> = {
   ano_tecnologia: '',
   eixos: [],
@@ -180,3 +203,16 @@ export const valoresPadrao: Partial<RelatorioInput> = {
   },
   publicacoes: '',
 };
+
+/** Parceria totalmente em branco (linha adicionada e ainda não preenchida). */
+type ParceriaInput = NonNullable<RelatorioInput['parcerias']>[number];
+function parceriaVazia(p: Partial<ParceriaInput>): boolean {
+  const vazioTxt = (v: unknown) => v === undefined || v === null || String(v).trim() === '';
+  const vazioNum = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'number' && Number.isNaN(v));
+  return vazioTxt(p.instituicao) && vazioTxt(p.funcao) && vazioNum(p.valor_investido) && vazioNum(p.participacao_pct);
+}
+
+/** Remove linhas de parceria em branco (para salvar rascunho sem erro de "instituição"). */
+export function semParceriasVazias(valores: RelatorioInput): RelatorioInput {
+  return { ...valores, parcerias: (valores.parcerias ?? []).filter((p) => !parceriaVazia(p ?? {})) };
+}

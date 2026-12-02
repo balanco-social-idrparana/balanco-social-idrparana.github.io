@@ -23,7 +23,7 @@ export function CheckboxGroup<T extends FieldValues>({ name, opcoes, colunaUnica
   }
 
   return (
-    <div className={colunaUnica ? 'checkbox-grupo coluna' : 'checkbox-grupo'}>
+    <div className={colunaUnica ? 'checkbox-grupo coluna' : 'checkbox-grupo'} data-campo={String(name)}>
       {opcoes.map((op) => {
         const marcado = selecionados.includes(op);
         return (

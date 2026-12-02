@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { relatorioSchema, MAX_PARCERIAS, ItemGrade } from './relatorio';
+import { relatorioSchema, rascunhoSchema, semParceriasVazias, MAX_PARCERIAS, ItemGrade, RelatorioInput } from './relatorio';
 import { GRADE_SOCIAL, GRADE_AMBIENTAL, GrupoGrade } from '../data/grades';
 
 function gradeCompleta(grupos: GrupoGrade[]): ItemGrade[] {
@@ -93,7 +93,16 @@ describe('relatorioSchema', () => {
     const dados = { ...relatorioValido(), grade_social: gradeCompleta(GRADE_SOCIAL).slice(1) };
     const r = relatorioSchema.safeParse(dados);
     expect(r.success).toBe(false);
-    expect(JSON.stringify(!r.success ? r.error.issues : null)).toContain('faltando');
+    expect(JSON.stringify(!r.success ? r.error.issues : null)).toContain('sem resposta');
+  });
+
+  it('grade incompleta gera UMA mensagem com o total de itens faltantes', () => {
+    const dados = { ...relatorioValido(), grade_social: gradeCompleta(GRADE_SOCIAL).slice(3) };
+    const r = relatorioSchema.safeParse(dados);
+    expect(r.success).toBe(false);
+    const daGrade = !r.success ? r.error.issues.filter((i) => i.path[0] === 'grade_social') : [];
+    expect(daGrade).toHaveLength(1);
+    expect(daGrade[0].message).toMatch(/^3 item/);
   });
 
   it('rejeita valor fora da escala Ambitec', () => {
@@ -101,5 +110,48 @@ describe('relatorioSchema', () => {
     (grade[0] as { valor: string }).valor = '2';
     const dados = { ...relatorioValido(), grade_social: grade };
     expect(relatorioSchema.safeParse(dados).success).toBe(false);
+  });
+});
+
+describe('rascunhoSchema', () => {
+  const minimo = { email: 'servidor@idr.pr.gov.br', titulo: 'Tecnologia X', econ_detalhe: relatorioValido().econ_detalhe };
+
+  it('aceita só e-mail e título (resto em branco)', () => {
+    const r = rascunhoSchema.safeParse({ ...minimo, resumo: '', eixos: [], grade_social: [] });
+    expect(r.success, JSON.stringify(!r.success ? r.error.issues : null)).toBe(true);
+  });
+
+  it('aceita grade parcial', () => {
+    const r = rascunhoSchema.safeParse({ ...minimo, grade_social: gradeCompleta(GRADE_SOCIAL).slice(0, 2) });
+    expect(r.success).toBe(true);
+  });
+
+  it('exige título e e-mail válido', () => {
+    expect(rascunhoSchema.safeParse({ ...minimo, titulo: '  ' }).success).toBe(false);
+    expect(rascunhoSchema.safeParse({ ...minimo, email: 'x' }).success).toBe(false);
+  });
+
+  it('mantém tetos de tamanho e conjuntos fechados', () => {
+    expect(rascunhoSchema.safeParse({ ...minimo, resumo: 'x'.repeat(8001) }).success).toBe(false);
+    expect(rascunhoSchema.safeParse({ ...minimo, eixos: ['inventado'] }).success).toBe(false);
+  });
+
+  it('o relatório completo continua exigindo tudo', () => {
+    expect(relatorioSchema.safeParse(minimo).success).toBe(false);
+  });
+});
+
+describe('semParceriasVazias', () => {
+  it('remove linhas em branco e mantém as preenchidas', () => {
+    const valores = {
+      parcerias: [
+        { instituicao: '', funcao: ' ', valor_investido: Number.NaN },
+        { instituicao: 'Cooperativa', funcao: '' },
+        { instituicao: '', funcao: '', participacao_pct: 10 },
+      ],
+    } as unknown as RelatorioInput;
+    const r = semParceriasVazias(valores);
+    expect(r.parcerias).toHaveLength(2);
+    expect(valores.parcerias).toHaveLength(3); // não muta a entrada
   });
 });

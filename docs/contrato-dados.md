@@ -46,8 +46,19 @@ Ações do `doPost` (campo `acao` no payload, default `enviar`):
 - `enviar` — novo relatório (gera protocolo, grava v1). Comportamento original.
 - `editar` — grava nova versão de um `protocolo` existente. Exige autoria: o
   `email` informado precisa bater (normalizado) com o da última versão.
-- `carregar` — retorna a última versão de um `protocolo` para reedição. Mesmo
-  gate de autoria (`protocolo` + `email`). Resposta para protocolo inexistente e
+  Sobre um protocolo cuja última versão é **rascunho**, `editar` é o **envio
+  final** dele (exige o relatório completo).
+- `rascunho` — salva o preenchimento parcial **sem enviar**. Só `email` e
+  `titulo` são obrigatórios; listas e grades podem estar vazias/incompletas,
+  mas tudo o que for informado passa pelas mesmas regras de tamanho e de
+  conjunto fechado. Sem `protocolo` cria um novo (v1); com `protocolo` grava a
+  próxima versão de um rascunho existente (mesmo gate de autoria do `editar`).
+  A linha é gravada com `status = 'rascunho'`. Um protocolo já enviado não
+  volta a rascunho (`409`). Rascunhos **não contam** no Balanço nem na
+  contagem pública (`doGet`) enquanto a última versão for rascunho.
+- `carregar` — retorna a última versão de um `protocolo` para reedição, com o
+  `status` dessa versão (`rascunho` ou `pendente_revisao`). Mesmo gate de
+  autoria (`protocolo` + `email`). Resposta para protocolo inexistente e
   e-mail divergente é idêntica (`404`), para não revelar a existência do protocolo.
 - `listar2024` — lista os relatórios de **2024** de um `email` (2024 não tinha
   protocolo). Retorna `{ ok, itens: [{ id, titulo, diretoria, programa }] }`; só
@@ -59,6 +70,20 @@ Ações do `doPost` (campo `acao` no payload, default `enviar`):
 
 As três leituras (`carregar`, `listar2024`, `carregar2024`) usam a action
 reCAPTCHA `carregar_bs` e o mesmo rate-limit de leitura (anti-enumeração).
+
+As gravações (`enviar`, `editar`, `rascunho`) respondem
+`{ ok, protocolo, versao, situacao, mensagem }`, com `situacao` ∈
+`{ 'rascunho', 'recebido', 'atualizado' }` (`recebido` = relatório novo ou
+rascunho finalizado; `atualizado` = nova versão de um relatório já enviado).
+
+Limites de relatórios **novos** (`enviar`/`rascunho` sem protocolo): até
+`RATE_NEW_PER_EMAIL_HOURLY` (20) por e-mail por hora, consumidos só após
+sucesso. Mesmo e-mail + mesmo título (ignorando caixa/espaços) dentro de
+`JANELA_DUPLICATA_MIN` (30 min) → `409` (reenvio acidental), sem revelar o
+protocolo existente. Não há mais a trava de 1 envio a cada 5 minutos.
+Salvamentos de rascunho têm limites próprios (`RATE_RASCUNHO_PER_EMAIL_HOURLY`
+= 60 por e-mail; teto global `RATE_GLOBAL_RASCUNHO_HOURLY` = 600, ajustável por
+Script Property) e não consomem o teto global dos envios finais.
 
 ## Aba `relatorios` (principal) — colunas, nesta ordem
 
@@ -97,7 +122,7 @@ reCAPTCHA `carregar_bs` e o mesmo rate-limit de leitura (anti-enumeração).
 | `indice_social` | média dos coeficientes sociais aplicáveis (backend) | — |
 | `indice_ambiental` | média dos coeficientes ambientais aplicáveis (backend) | — |
 | `criado_em` | timestamp do servidor | — |
-| `status` | `pendente_revisao` (default) | — |
+| `status` | `pendente_revisao` (envio) ou `rascunho` (salvo sem enviar; não conta no Balanço) | — |
 | `versao` | versão da edição (backend; 1, 2, …; em branco = legado/v1) | — |
 
 ## Abas filhas (replace-all por `protocolo` + `versao`)

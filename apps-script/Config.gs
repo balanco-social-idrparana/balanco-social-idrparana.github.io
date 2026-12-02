@@ -36,9 +36,16 @@ var LIMITS = {
   MAX_TOTAL_BYTES: 32 * 1024 * 1024,
   MAX_ANEXOS: 10,                          // nº máximo de arquivos por envio
   MAX_TEXTO_CAMPO: 8000,                  // teto por campo de texto (célula do Sheets rejeita >50.000)
-  RATE_PER_EMAIL_SECONDS: 300,            // 1 envio NOVO por e-mail a cada 5 min
+  // Relatórios NOVOS (envio ou rascunho) por e-mail por hora. Substitui a trava
+  // antiga de 1 envio a cada 5 min, que barrava quem tem várias ações e envia
+  // um relatório atrás do outro (e levava autores a "editar" um protocolo para
+  // registrar outra ação). O reenvio acidental é barrado por JANELA_DUPLICATA_MIN.
+  RATE_NEW_PER_EMAIL_HOURLY: 20,
+  // Mesmo e-mail + mesmo título dentro desta janela = reenvio acidental (409).
+  JANELA_DUPLICATA_MIN: 30,
   RATE_PER_IP_HOURLY: 20,                 // 20 envios/edições por IP por hora
-  RATE_EDIT_PER_EMAIL_HOURLY: 30,         // 30 edições por e-mail por hora (sem trava de 5 min)
+  RATE_EDIT_PER_EMAIL_HOURLY: 30,         // 30 edições por e-mail por hora
+  RATE_RASCUNHO_PER_EMAIL_HOURLY: 60,     // 60 salvamentos de rascunho por e-mail por hora
   RATE_LOAD_PER_EMAIL_HOURLY: 60,         // 60 carregamentos por e-mail por hora (anti-enumeração)
   RATE_LOAD_PER_IP_HOURLY: 120,           // 120 carregamentos por IP por hora
   // Tetos GLOBAIS por hora — o freio real contra spam: o limite por e-mail é
@@ -49,6 +56,9 @@ var LIMITS = {
   // (ex.: subir na semana do prazo final se houver 429 legítimo).
   RATE_GLOBAL_HOURLY: lerLimiteOpcional_('RATE_GLOBAL_HOURLY', 150),
   RATE_GLOBAL_LOAD_HOURLY: lerLimiteOpcional_('RATE_GLOBAL_LOAD_HOURLY', 600),
+  // Teto global SEPARADO para salvamentos de rascunho: salvar o progresso com
+  // frequência não pode esgotar a cota dos envios finais de todos.
+  RATE_GLOBAL_RASCUNHO_HOURLY: lerLimiteOpcional_('RATE_GLOBAL_RASCUNHO_HOURLY', 600),
   // reCAPTCHA v3: corte deliberadamente baixo (0.1) — em rede corporativa
   // (muitos usuários reais atrás de um mesmo IP/proxy) o v3 atribui notas
   // baixas e um corte alto reprovava pessoas REAIS. O score é tratado como

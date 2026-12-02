@@ -33,9 +33,19 @@ export function GradeImpacto<T extends FieldValues>({ name, grupo }: Props<T>) {
   }
 
   const nomeRadio = `${String(name)}-${grupo.aspecto}`;
+  // Com erro na grade (tentativa de envio incompleta), destaca as linhas sem
+  // resposta — a mensagem única do schema só informa o total.
+  const faltando = jaTemErro ? grupo.coeficientes.filter((c) => valorDe(c) === undefined) : [];
 
   return (
-    <div className="grade-wrap">
+    <div className="grade-wrap" data-campo={String(name)}>
+      {faltando.length > 0 && (
+        <div className="erro-msg grade-aviso">
+          {faltando.length === 1
+            ? '1 item sem resposta nesta tabela.'
+            : `${faltando.length} itens sem resposta nesta tabela.`}
+        </div>
+      )}
       <table className="grade">
         <thead>
           <tr>
@@ -49,7 +59,7 @@ export function GradeImpacto<T extends FieldValues>({ name, grupo }: Props<T>) {
           {grupo.coeficientes.map((coef) => {
             const atual = valorDe(coef);
             return (
-              <tr key={coef}>
+              <tr key={coef} className={faltando.includes(coef) ? 'grade-faltando' : undefined}>
                 <th scope="row" className="grade-coef">{coef}</th>
                 {ESCALA_IMPACTO.map((e) => (
                   <td key={e.valor} className="grade-val">

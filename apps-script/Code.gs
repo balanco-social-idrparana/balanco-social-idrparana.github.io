@@ -40,6 +40,55 @@ var CAMPOS_MAX = {
   ano_tecnologia: 50
 };
 
+// Rascunho: o mínimo para identificar o relatório e o autor.
+var CAMPOS_OBRIGATORIOS_RASCUNHO = ['email', 'titulo'];
+
+/**
+ * Validação do relatório COMPLETO (enviar/editar). Retorna objeto de erro
+ * (corpo do 400) ou null. Espelha o Zod do frontend (relatorioSchema).
+ */
+function validarRelatorioCompleto(corpo) {
+  var faltando = exigirCampos(corpo, CAMPOS_OBRIGATORIOS);
+  if (faltando.length) return { erro: 'campos obrigatórios faltando', campos: faltando };
+  return validarConteudo_(corpo, false);
+}
+
+/**
+ * Validação do RASCUNHO: só e-mail e título são obrigatórios; listas e grades
+ * podem estar vazias/incompletas. Tudo o que FOI informado passa pelas mesmas
+ * regras de tamanho e de conjunto fechado do relatório completo.
+ */
+function validarRascunho(corpo) {
+  var faltando = exigirCampos(corpo, CAMPOS_OBRIGATORIOS_RASCUNHO);
+  if (faltando.length) return { erro: 'para salvar o rascunho, informe ao menos e-mail e título', campos: faltando };
+  return validarConteudo_(corpo, true);
+}
+
+function validarConteudo_(corpo, parcial) {
+  var excedente = validarTamanhos(corpo);
+  if (excedente) return excedente;
+
+  if (!validarEmail(corpo.email)) return { erro: 'e-mail inválido' };
+
+  // Listas validadas contra conjunto FECHADO.
+  if (!validarSubconjunto(corpo.eixos, EIXOS_PERMITIDOS, parcial)) {
+    return { erro: 'eixos estratégicos inválidos ou ausentes' };
+  }
+  if (!validarSubconjunto(corpo.ods, ODS_PERMITIDOS, parcial)) {
+    return { erro: 'ODS inválidos ou ausentes' };
+  }
+
+  // Grades: sem coeficientes desconhecidos/duplicados, valor na escala Ambitec
+  // e (no relatório completo) todos os coeficientes respondidos.
+  var erroGrade = validarGradeContra(corpo.grade_social, GRADE_SOCIAL_DEF, 'grade_social', parcial);
+  if (erroGrade) return erroGrade;
+  erroGrade = validarGradeContra(corpo.grade_ambiental, GRADE_AMBIENTAL_DEF, 'grade_ambiental', parcial);
+  if (erroGrade) return erroGrade;
+
+  // Seção complementar: parcerias + impactos econômicos detalhados (opcional).
+  return validarParcerias(corpo.parcerias) || validarEconDetalhe(corpo.econ_detalhe);
+}
+
 /** Primeiro campo que excede o tamanho máximo, ou null se todos ok. */
 function validarTamanhos(corpo) {
   var campos = CAMPOS_OBRIGATORIOS.concat(CAMPOS_OPCIONAIS);
@@ -61,7 +110,7 @@ function doPost(e) {
     var ipHash = hashIP(corpo._ip || '');
     var acao = corpo.acao || 'enviar';
 
-    if (['enviar', 'editar', 'carregar', 'listar2024', 'carregar2024'].indexOf(acao) < 0) {
+    if (['enviar', 'editar', 'rascunho', 'carregar', 'listar2024', 'carregar2024'].indexOf(acao) < 0) {
       return resposta(400, { erro: 'ação inválida' });
     }
 
@@ -74,18 +123,10 @@ function doPost(e) {
     //    hp_token) era autopreenchido pelo navegador/gerenciador de senha dos
     //    servidores e derrubava envios LEGÍTIMOS com "requisição inválida". Como
     //    não havia sinal de bots e as demais defesas cobrem o caso, o honeypot
-    //    foi desativado. Defesas ativas: reCAPTCHA v3 + origin + rate-limit.
+    //    foi desativado.
 
-    // 3. reCAPTCHA v3 — ação esperada varia por operação. As operações de LEITURA
-    //    (carregar/listar2024/carregar2024) usam a mesma ação 'carregar_bs'. O
-    //    score NÃO é devolvido ao cliente (evita calibragem de bot).
-    var ehLeitura = acao === 'carregar' || acao === 'listar2024' || acao === 'carregar2024';
-    var acaoCaptcha = ehLeitura ? 'carregar_bs' : 'relatorio_bs';
-    var captcha = verificarRecaptcha(corpo.recaptcha_token, acaoCaptcha);
-    if (!captcha.ok) {
-      registrarLogSeguro(ipHash, corpo.origin, 'recaptcha_baixo', '', String(captcha.score));
-      return resposta(403, { erro: 'verificação anti-bot falhou' });
-    }
+    // 3. reCAPTCHA v3 REMOVIDO (2026-12). Barrava envios legítimos (score baixo
+    //    / script do Google bloqueado na rede). Defesas ativas: origin + rate-limit.
 
     // 4. Dispatch.
     if (acao === 'carregar') return processarCarregar(corpo, ipHash);
@@ -128,6 +169,7 @@ function processarCarregar(corpo, ipHash) {
     ok: true,
     protocolo: corpo.protocolo,
     versao: completo.versao,
+    status: completo.status,
     dados: completo.dados
   });
 }
@@ -199,45 +241,28 @@ function processarCarregar2024(corpo, ipHash) {
 }
 
 /**
- * Enviar (novo, v1) ou editar (nova versão) um relatório. A validação é idêntica
- * nos dois casos; só muda a definição de protocolo/versão e o gate de autoria.
+ * Enviar (novo, v1), editar (nova versão) ou salvar RASCUNHO de um relatório.
+ *
+ *  - enviar/editar: relatório completo (validação integral).
+ *  - rascunho: validação parcial; grava versão com status 'rascunho', que não
+ *    conta no Balanço. Sem protocolo cria um novo; com protocolo continua um
+ *    rascunho existente (mesmo gate de autoria da edição). Um protocolo já
+ *    ENVIADO não volta a rascunho (409) — senão a versão válida sumiria do total.
+ *  - editar sobre um rascunho = envio final dele (exige relatório completo).
  */
 function processarEnvio(corpo, ipHash, acao) {
   var editando = acao === 'editar';
+  var rascunho = acao === 'rascunho';
+  var comProtocolo = editando ||
+    (rascunho && corpo.protocolo !== undefined && corpo.protocolo !== null && corpo.protocolo !== '');
 
-  if (editando && !validarProtocolo(corpo.protocolo)) {
+  if (comProtocolo && !validarProtocolo(corpo.protocolo)) {
     return resposta(400, { erro: 'protocolo inválido' });
   }
 
-  // 4. Campos escalares obrigatórios + teto de comprimento por campo.
-  var faltando = exigirCampos(corpo, CAMPOS_OBRIGATORIOS);
-  if (faltando.length) return resposta(400, { erro: 'campos obrigatórios faltando', campos: faltando });
-
-  var excedente = validarTamanhos(corpo);
-  if (excedente) return resposta(400, excedente);
-
-  if (!validarEmail(corpo.email)) return resposta(400, { erro: 'e-mail inválido' });
-
-  // 5. Listas obrigatórias: eixos e ODS validados contra conjunto FECHADO.
-  if (!validarSubconjunto(corpo.eixos, EIXOS_PERMITIDOS)) {
-    return resposta(400, { erro: 'eixos estratégicos inválidos ou ausentes' });
-  }
-  if (!validarSubconjunto(corpo.ods, ODS_PERMITIDOS)) {
-    return resposta(400, { erro: 'ODS inválidos ou ausentes' });
-  }
-
-  // 6. Grades de impacto: completas, sem coeficientes desconhecidos/duplicados,
-  //    e com valor na escala Ambitec (espelha a validação Zod do frontend).
-  var erroGrade = validarGradeContra(corpo.grade_social, GRADE_SOCIAL_DEF, 'grade_social');
-  if (erroGrade) return resposta(400, erroGrade);
-  erroGrade = validarGradeContra(corpo.grade_ambiental, GRADE_AMBIENTAL_DEF, 'grade_ambiental');
-  if (erroGrade) return resposta(400, erroGrade);
-
-  // 7. Seção complementar: parcerias + impactos econômicos detalhados (opcional).
-  var erroParc = validarParcerias(corpo.parcerias);
-  if (erroParc) return resposta(400, erroParc);
-  var erroEcon = validarEconDetalhe(corpo.econ_detalhe);
-  if (erroEcon) return resposta(400, erroEcon);
+  // 4–7. Campos, tamanhos, listas fechadas, grades, parcerias e econ_detalhe.
+  var erroValidacao = rascunho ? validarRascunho(corpo) : validarRelatorioCompleto(corpo);
+  if (erroValidacao) return resposta(400, erroValidacao);
 
   // Anexos são opcionais (a planilha é preenchida no próprio formulário).
   var anexos = Array.isArray(corpo.anexos) ? corpo.anexos : [];
@@ -256,24 +281,28 @@ function processarEnvio(corpo, ipHash, acao) {
   }
   try {
     var h = bucketHora();
-    // Consumo APÓS sucesso: apenas o cooldown de 5 min do envio NOVO — um 500
-    // no meio do fluxo não pode trancar o reenvio legítimo por 5 minutos. Os
-    // demais contadores (edit, ip, global) são anti-abuso e consomem JÁ na
-    // checagem (uma tentativa que falha ainda conta), com janela horária real.
+    // Consumo APÓS sucesso: apenas a cota de relatórios NOVOS por e-mail — um
+    // 500 no meio do fluxo não pode gastar a cota de quem vai reenviar. Os
+    // demais contadores (edit, rascunho, ip, global) são anti-abuso e consomem
+    // JÁ na checagem (uma tentativa que falha ainda conta), com janela horária real.
     var consumoAposSucesso = [];
-    if (editando) {
-      // Anti-probe: a edição chega aqui só com payload totalmente válido; o gate
-      // de autoria vem depois. Consumir na checagem limita sondagem por e-mail.
-      var chaveEdit = 'rl:edit:' + h + ':' + hashIP(normalizarEmail(corpo.email));
-      if (!checarRateLimit(chaveEdit, LIMITS.RATE_EDIT_PER_EMAIL_HOURLY, 3600)) {
-        return resposta(429, { erro: 'muitas edições; tente novamente mais tarde' });
+    var emailHash = hashIP(normalizarEmail(corpo.email));
+    if (comProtocolo) {
+      // Anti-probe: chega aqui só com payload válido; o gate de autoria vem
+      // depois. Consumir na checagem limita sondagem por e-mail.
+      var chaveEdit = (rascunho ? 'rl:rasc:' : 'rl:edit:') + h + ':' + emailHash;
+      var limiteEdit = rascunho ? LIMITS.RATE_RASCUNHO_PER_EMAIL_HOURLY : LIMITS.RATE_EDIT_PER_EMAIL_HOURLY;
+      if (!checarRateLimit(chaveEdit, limiteEdit, 3600)) {
+        return resposta(429, { erro: rascunho
+          ? 'muitos salvamentos de rascunho; tente novamente mais tarde'
+          : 'muitas edições; tente novamente mais tarde' });
       }
     } else {
-      var chaveEmail = 'rl:email:' + hashIP(normalizarEmail(corpo.email));
-      if (rateLimitEstourado(chaveEmail, 1)) {
-        return resposta(429, { erro: 'aguarde antes de reenviar com este e-mail' });
+      var chaveNovo = 'rl:novo:' + h + ':' + emailHash;
+      if (rateLimitEstourado(chaveNovo, LIMITS.RATE_NEW_PER_EMAIL_HOURLY)) {
+        return resposta(429, { erro: 'limite de relatórios novos por hora para este e-mail atingido; tente novamente mais tarde' });
       }
-      consumoAposSucesso.push([chaveEmail, LIMITS.RATE_PER_EMAIL_SECONDS]);
+      consumoAposSucesso.push([chaveNovo, 3600]);
     }
     // Só aplica o limite por IP quando há IP real. O Apps Script não expõe o IP
     // do cliente e o frontend não o envia, então hashIP('') seria constante —
@@ -286,7 +315,11 @@ function processarEnvio(corpo, ipHash, acao) {
     // Teto GLOBAL por hora — freio real contra spam. Consome na checagem (só
     // payloads válidos chegam aqui; validação e reCAPTCHA já passaram), logo
     // não é exaurível por floods de lixo. e-mail/IP são contornáveis; este não.
-    if (!checarRateLimit('rl:global:' + h, LIMITS.RATE_GLOBAL_HOURLY, 3600)) {
+    // Rascunhos têm contador global próprio: salvar progresso não consome a
+    // cota dos envios finais.
+    var chaveGlobal = (rascunho ? 'rl:globalrasc:' : 'rl:global:') + h;
+    var limiteGlobal = rascunho ? LIMITS.RATE_GLOBAL_RASCUNHO_HOURLY : LIMITS.RATE_GLOBAL_HOURLY;
+    if (!checarRateLimit(chaveGlobal, limiteGlobal, 3600)) {
       registrarLogSeguro(ipHash, corpo.origin, 'global_rate', '', '');
       return resposta(429, { erro: 'limite de envios do sistema atingido; tente novamente mais tarde' });
     }
@@ -298,7 +331,8 @@ function processarEnvio(corpo, ipHash, acao) {
     // falhas de autorização devolvem o MESMO 404 (como no carregar) para não
     // revelar se um protocolo existe a quem não é o autor.
     var protocolo, versao, versaoAnterior;
-    if (editando) {
+    var eraRascunho = false;
+    if (comProtocolo) {
       versaoAnterior = maxVersao(ss, corpo.protocolo);
       var emailReal = versaoAnterior === 0 ? '' : emailDaUltimaVersao(ss, corpo.protocolo);
       if (versaoAnterior === 0 || !emailReal ||
@@ -306,9 +340,22 @@ function processarEnvio(corpo, ipHash, acao) {
         registrarLogSeguro(ipHash, corpo.origin, 'editar_negado', corpo.protocolo, mascararEmail(corpo.email));
         return resposta(404, { erro: 'protocolo não encontrado para este e-mail' });
       }
+      eraRascunho = statusDaUltimaVersao(ss, corpo.protocolo) === STATUS_RASCUNHO;
+      if (rascunho && !eraRascunho) {
+        return resposta(409, { erro: 'este relatório já foi enviado e não pode voltar a rascunho; ' +
+          'para alterá-lo, preencha todos os campos e salve uma nova versão' });
+      }
       protocolo = corpo.protocolo;
       versao = versaoAnterior + 1;
     } else {
+      // Reenvio acidental (duplo clique, timeout seguido de novo envio): mesmo
+      // e-mail + mesmo título há poucos minutos. Não revela o protocolo — quem
+      // envia não é autenticado; o autor o recebeu na resposta anterior.
+      if (registroRecenteMesmoTitulo(ss, corpo.email, corpo.titulo, LIMITS.JANELA_DUPLICATA_MIN)) {
+        registrarLogSeguro(ipHash, corpo.origin, 'duplicata_bloqueada', '', mascararEmail(corpo.email));
+        return resposta(409, { erro: 'um relatório com este título já foi registrado com este e-mail há poucos minutos. ' +
+          'Para alterá-lo, use "Continuar um rascunho ou editar um relatório enviado". Se é outra ação ou tecnologia, use um título diferente.' });
+      }
       protocolo = gerarProtocoloUnico(ss);
       versao = 1;
       versaoAnterior = 0;
@@ -319,7 +366,7 @@ function processarEnvio(corpo, ipHash, acao) {
     //     Em falha parcial, os arquivos já criados vão para a lixeira (sem órfãos).
     var anexosSalvos = [];
     var anexosNovos = false;
-    if (editando && anexos.length === 0) {
+    if (comProtocolo && anexos.length === 0) {
       anexosSalvos = filhasDaVersao(ss, 'anexos', protocolo, versaoAnterior).map(function (x) {
         return {
           tipo: String(x.tipo || ''),
@@ -401,7 +448,7 @@ function processarEnvio(corpo, ipHash, acao) {
       for (var f = 0; f < filhas.length; f++) {
         replaceFilhasVersao(ss, filhas[f][0], protocolo, versao, filhas[f][1]);
       }
-      appendRelatorio(ss, registro);
+      appendRelatorio(ss, registro, rascunho ? STATUS_RASCUNHO : null);
     } catch (errEscrita) {
       // Melhor esforço: remove as linhas-filhas já gravadas desta versão e os
       // anexos recém-criados, para a falha não deixar resíduo.
@@ -412,7 +459,7 @@ function processarEnvio(corpo, ipHash, acao) {
       throw errEscrita;
     }
 
-    // Consumo pós-sucesso (só o cooldown de 5 min). Melhor esforço: uma falha
+    // Consumo pós-sucesso (cota de novos por e-mail). Melhor esforço: uma falha
     // do CacheService aqui não pode virar 500 num relatório JÁ gravado (o
     // cliente reenviaria e duplicaria).
     try {
@@ -421,19 +468,26 @@ function processarEnvio(corpo, ipHash, acao) {
       }
     } catch (eRl) { /* consumo de rate-limit nunca derruba um envio gravado */ }
 
-    registrarLogSeguro(ipHash, corpo.origin, editando ? 'relatorio_editado' : 'relatorio_ok',
-                       protocolo + (editando ? ' v' + versao : ''), mascararEmail(corpo.email));
+    // situacao: o que esta gravação representa para o autor.
+    var situacao = rascunho ? 'rascunho' : (editando && !eraRascunho ? 'atualizado' : 'recebido');
+    var acaoLog = { rascunho: 'rascunho_salvo', atualizado: 'relatorio_editado', recebido: 'relatorio_ok' }[situacao];
+    registrarLogSeguro(ipHash, corpo.origin, acaoLog,
+                       protocolo + (versao > 1 ? ' v' + versao : ''), mascararEmail(corpo.email));
 
     // Invalida cache do GET para refletir o novo total rapidamente.
     try { CacheService.getScriptCache().remove('publico:resumo'); } catch (e) {}
 
+    var mensagens = {
+      rascunho: 'Rascunho salvo (versão ' + versao + '). Ele ainda NÃO foi enviado: quando terminar, clique em "Enviar relatório".',
+      atualizado: 'Relatório atualizado (versão ' + versao + '). Está em análise pela equipe.',
+      recebido: 'Relatório recebido. Está em análise pela equipe.'
+    };
     return resposta(200, {
       ok: true,
       protocolo: protocolo,
       versao: versao,
-      mensagem: editando
-        ? 'Relatório atualizado (versão ' + versao + '). Está em análise pela equipe.'
-        : 'Relatório recebido. Está em análise pela equipe.'
+      situacao: situacao,
+      mensagem: mensagens[situacao]
     });
   } finally {
     lock.releaseLock();

@@ -1,5 +1,4 @@
 import type { Relatorio, RelatorioInput } from '../schema/relatorio';
-import { executarRecaptcha } from './recaptcha';
 
 const API_URL = import.meta.env.VITE_API_URL as string;
 
@@ -94,10 +93,15 @@ export async function arquivoParaAnexo(tipo: TipoAnexo, file: File): Promise<Ane
   };
 }
 
+/** O que a gravação representou: rascunho salvo, relatório recebido (novo ou
+ *  rascunho finalizado) ou nova versão de um relatório já enviado. */
+export type SituacaoEnvio = 'rascunho' | 'recebido' | 'atualizado';
+
 export interface RespostaEnvio {
   ok: boolean;
   protocolo?: string;
   versao?: number;
+  situacao?: SituacaoEnvio;
   mensagem?: string;
   erro?: string;
   campos?: string[];
@@ -108,6 +112,8 @@ export interface RespostaCarregar {
   ok: boolean;
   protocolo?: string;
   versao?: number;
+  /** 'rascunho' quando a última versão ainda não foi enviada. */
+  status?: string;
   dados?: RelatorioInput;
   erro?: string;
   _status?: number;
@@ -153,7 +159,7 @@ export async function postar<T>(payload: unknown, timeoutMs = TIMEOUT_BASE_MS): 
     if ((e as Error).name === 'AbortError') {
       throw new Error(
         'Tempo de envio esgotado. O relatório PODE ter sido recebido — antes de ' +
-        'reenviar, use "Já enviou um relatório? Editar usando o protocolo" com o seu ' +
+        'reenviar, use "Continuar um rascunho ou editar um relatório enviado" com o seu ' +
         'e-mail para conferir e evitar duplicidade.'
       );
     }
@@ -170,7 +176,7 @@ export async function postar<T>(payload: unknown, timeoutMs = TIMEOUT_BASE_MS): 
 }
 
 async function enviarComAcao(
-  acao: 'enviar' | 'editar',
+  acao: 'enviar' | 'editar' | 'rascunho',
   relatorio: Relatorio,
   anexos: AnexoPayload[],
   protocolo?: string
@@ -183,7 +189,6 @@ async function enviarComAcao(
     return { ok: false, erro: `tamanho total dos anexos excede ${MAX_TOTAL_MB} MB` };
   }
 
-  const recaptcha_token = await executarRecaptcha('relatorio_bs');
 
   const payload = {
     ...relatorio,
@@ -191,7 +196,6 @@ async function enviarComAcao(
     ...(protocolo ? { protocolo } : {}),
     anexos,
     origin: window.location.origin,
-    recaptcha_token,
   };
 
   return postar<RespostaEnvio>(payload, timeoutParaBytes(totalBytes));
@@ -212,18 +216,28 @@ export async function editarRelatorio(
   return enviarComAcao('editar', relatorio, anexos, protocolo);
 }
 
+/**
+ * Salva um RASCUNHO no servidor (validação parcial; não conta no Balanço).
+ * Sem protocolo cria um novo; com protocolo continua o rascunho existente.
+ */
+export async function salvarRascunhoServidor(
+  relatorio: Relatorio,
+  anexos: AnexoPayload[],
+  protocolo?: string
+): Promise<RespostaEnvio> {
+  return enviarComAcao('rascunho', relatorio, anexos, protocolo);
+}
+
 /** Carrega a última versão de um relatório para edição (gate: protocolo + e-mail do autor). */
 export async function carregarRelatorio(
   protocolo: string,
   email: string
 ): Promise<RespostaCarregar> {
-  const recaptcha_token = await executarRecaptcha('carregar_bs');
   const payload = {
     acao: 'carregar',
     protocolo: protocolo.trim(),
     email: email.trim(),
     origin: window.location.origin,
-    recaptcha_token,
   };
   return postar<RespostaCarregar>(payload);
 }
@@ -233,12 +247,10 @@ export async function carregarRelatorio(
  * protocolo, então a escolha é feita pela lista dos próprios relatórios.
  */
 export async function listar2024(email: string): Promise<RespostaListar2024> {
-  const recaptcha_token = await executarRecaptcha('carregar_bs');
   const payload = {
     acao: 'listar2024',
     email: email.trim(),
     origin: window.location.origin,
-    recaptcha_token,
   };
   return postar<RespostaListar2024>(payload);
 }
@@ -248,13 +260,11 @@ export async function listar2024(email: string): Promise<RespostaListar2024> {
  * PRÉ-PREENCHER um relatório novo de 2025.
  */
 export async function carregar2024(id: string, email: string): Promise<RespostaCarregar2024> {
-  const recaptcha_token = await executarRecaptcha('carregar_bs');
   const payload = {
     acao: 'carregar2024',
     id: id.trim(),
     email: email.trim(),
     origin: window.location.origin,
-    recaptcha_token,
   };
   return postar<RespostaCarregar2024>(payload);
 }

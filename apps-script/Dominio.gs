@@ -206,9 +206,19 @@ function normalizarEmail(email) {
   return local + '@' + dominio;
 }
 
-/** Valida um array de strings contra um conjunto fechado. ≥1 item, sem desconhecidos. */
-function validarSubconjunto(arr, permitidos) {
-  if (!Array.isArray(arr) || arr.length < 1) return false;
+/** Chave de comparação de título: minúsculas, espaços colapsados, sem bordas. */
+function chaveTitulo(t) {
+  return String(t || '').replace(/^'/, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Valida um array de strings contra um conjunto fechado, sem desconhecidos.
+ * Exige ≥1 item, exceto com `permitirVazio` (rascunho: ausente ou [] é ok).
+ */
+function validarSubconjunto(arr, permitidos, permitirVazio) {
+  if (permitirVazio && (arr === undefined || arr === null)) return true;
+  if (!Array.isArray(arr)) return false;
+  if (arr.length < 1 && !permitirVazio) return false;
   for (var i = 0; i < arr.length; i++) {
     if (permitidos.indexOf(arr[i]) < 0) return false;
   }
@@ -219,10 +229,12 @@ function validarSubconjunto(arr, permitidos) {
  * Valida uma grade contra a definição de aspectos/coeficientes esperados:
  *  - todo item tem aspecto/coeficiente conhecidos e valor na escala Ambitec;
  *  - cada par aspecto+coeficiente aparece no máximo uma vez (sem duplicatas);
- *  - TODOS os coeficientes esperados estão presentes (grade completa).
+ *  - TODOS os coeficientes esperados estão presentes (grade completa) — exceto
+ *    com `permitirIncompleta` (rascunho), em que ausente/parcial é aceito.
  * Retorna objeto de erro ou null.
  */
-function validarGradeContra(grade, definicao, nome) {
+function validarGradeContra(grade, definicao, nome, permitirIncompleta) {
+  if (permitirIncompleta && (grade === undefined || grade === null)) return null;
   if (!Array.isArray(grade)) return { erro: 'grade ausente', campo: nome };
 
   var esperados = {};
@@ -244,7 +256,7 @@ function validarGradeContra(grade, definicao, nome) {
 
   var totalVistos = 0;
   for (var k in vistos) { if (vistos.hasOwnProperty(k)) totalVistos++; }
-  if (totalVistos !== totalEsperado) return { erro: 'grade incompleta (responda todos os coeficientes)', campo: nome };
+  if (!permitirIncompleta && totalVistos !== totalEsperado) return { erro: 'grade incompleta (responda todos os coeficientes)', campo: nome };
 
   return null;
 }

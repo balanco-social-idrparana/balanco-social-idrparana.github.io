@@ -188,10 +188,15 @@ com o informado (o autor só vê os próprios).
       envia anexos desse tipo; os dados da planilha complementar são
       preenchidos na seção 4 do formulário).
 - [ ] `curl -X POST <VITE_API_URL>` sem token e com origin errado → erro/recusa.
-- [ ] Enviar relatórios em sequência rápida do mesmo IP → rate limit recusa.
+- [ ] Enviar dois relatórios de títulos diferentes em sequência com o mesmo
+      e-mail → ambos aceitos; reenviar o mesmo título em seguida → `409`.
+- [ ] Preencher só e-mail + título e clicar "Salvar rascunho" → protocolo com
+      `status=rascunho` na planilha e `doGet` sem alteração no total; carregar o
+      protocolo em outro navegador, completar e "Enviar relatório" → nova versão
+      com `status=pendente_revisao` e total +1.
 - [ ] Tentar enviar um `.exe` renomeado para `.pdf` → recusado.
 - [ ] Rodar `backupSemanal` manualmente uma vez → backup aparece na pasta.
-- [ ] No formulário, abrir "Editar usando o protocolo", informar o protocolo do
+- [ ] No formulário, abrir "Continuar um rascunho ou editar um relatório enviado", informar o protocolo do
       teste + o e-mail usado → o formulário carrega preenchido.
 - [ ] Alterar um campo e salvar → resposta indica `v2`; conferir nova linha em
       `relatorios` com mesmo `protocolo` e `versao=2`, e abas filhas com `versao=2`

@@ -2,13 +2,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   arquivoParaAnexo, bytesDeBase64, inferirMime, postar,
-  enviarRelatorio, listar2024, carregar2024, MAX_FILE_BYTES, MAX_ANEXOS, AnexoPayload,
+  enviarRelatorio, salvarRascunhoServidor, listar2024, carregar2024, MAX_FILE_BYTES, MAX_ANEXOS, AnexoPayload,
 } from './api';
 
-// reCAPTCHA depende do script do Google (indisponível em teste); devolve um token fixo.
-vi.mock('./recaptcha', () => ({
-  executarRecaptcha: vi.fn(async (action: string) => `token-${action}`),
-}));
 
 function anexoFake(nome: string): AnexoPayload {
   return { tipo: 'foto_documento', nome, mime: 'application/pdf', base64: btoa('%PDF-1.4') };
@@ -114,7 +110,7 @@ describe('reaproveitamento de 2024', () => {
     const body = JSON.parse(init.body as string);
     expect(body.acao).toBe('listar2024');
     expect(body.email).toBe('Autor@IDR.pr.gov.br'); // trim aplicado
-    expect(body.recaptcha_token).toBe('token-carregar_bs');
+    expect(body.recaptcha_token).toBeUndefined();
   });
 
   it('carregar2024 envia id + e-mail e devolve os dados', async () => {
@@ -143,5 +139,33 @@ describe('enviarRelatorio: guarda de MAX_ANEXOS (espelha o backend)', () => {
     expect(r.ok).toBe(false);
     expect(r.erro).toContain(String(MAX_ANEXOS));
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('salvarRascunhoServidor', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubResposta(resposta: object) {
+    const fetchSpy = vi.fn(() => Promise.resolve({ text: () => Promise.resolve(JSON.stringify(resposta)) }));
+    vi.stubGlobal('fetch', fetchSpy);
+    return fetchSpy;
+  }
+  const corpoDe = (spy: ReturnType<typeof vi.fn>) =>
+    JSON.parse((spy.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+
+  it('rascunho novo: ação "rascunho", sem protocolo, token do envio', async () => {
+    const spy = stubResposta({ ok: true, protocolo: 'BS2025-20260101-000000-1234', versao: 1, situacao: 'rascunho' });
+    const r = await salvarRascunhoServidor({ email: 'a@b.com', titulo: 'T' } as never, []);
+    expect(r.situacao).toBe('rascunho');
+    const body = corpoDe(spy);
+    expect(body.acao).toBe('rascunho');
+    expect(body.protocolo).toBeUndefined();
+    expect(body.recaptcha_token).toBeUndefined();
+  });
+
+  it('continuar rascunho envia o protocolo', async () => {
+    const spy = stubResposta({ ok: true, versao: 2 });
+    await salvarRascunhoServidor({ email: 'a@b.com', titulo: 'T' } as never, [], 'BS2025-20260101-000000-1234');
+    expect(corpoDe(spy).protocolo).toBe('BS2025-20260101-000000-1234');
   });
 });

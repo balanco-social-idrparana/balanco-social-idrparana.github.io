@@ -9,6 +9,10 @@ import type { RelatorioInput } from '../schema/relatorio';
 export interface EdicaoRascunho {
   protocolo: string;
   versao: number;
+  /** Título da última versão gravada (para avisar se o autor trocar de ação). */
+  titulo?: string;
+  /** true = protocolo é um rascunho no servidor, ainda não enviado. */
+  rascunho?: boolean;
 }
 
 export interface RascunhoSalvo {

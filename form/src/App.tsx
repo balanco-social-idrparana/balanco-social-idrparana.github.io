@@ -1,8 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { useForm, FormProvider, useFormContext, FieldErrors } from 'react-hook-form';
+import { useForm, FormProvider, useFormContext, Path } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { relatorioSchema, Relatorio, RelatorioInput, valoresPadrao, MAX_PARCERIAS } from './schema/relatorio';
-import { lerRascunho, salvarRascunho, limparRascunho, temRascunhoNovoPendente } from './lib/rascunho';
+import {
+  relatorioSchema, rascunhoSchema, semParceriasVazias, Relatorio, RelatorioInput, valoresPadrao, MAX_PARCERIAS,
+} from './schema/relatorio';
+import {
+  lerRascunho, salvarRascunho, limparRascunho, temRascunhoNovoPendente, EdicaoRascunho,
+} from './lib/rascunho';
+import { tituloMudou } from './lib/titulo';
+import { irParaCampo, irParaPrimeiroErro } from './lib/navegacao';
 import { Field } from './components/Field';
 import { CheckboxGroup } from './components/CheckboxGroup';
 import { GradeImpacto } from './components/GradeImpacto';
@@ -12,15 +18,16 @@ import { EconomiaDetalhe } from './components/EconomiaDetalhe';
 import { EIXOS_ESTRATEGICOS, ODS } from './data/eixos';
 import { GRADE_SOCIAL, GRADE_AMBIENTAL, URL_INDICADORES, DOC_INDICADOR } from './data/grades';
 import {
-  enviarRelatorio, editarRelatorio, carregarRelatorio,
-  listar2024, carregar2024, AnexoPayload, RespostaEnvio, Item2024,
+  enviarRelatorio, editarRelatorio, salvarRascunhoServidor, carregarRelatorio,
+  listar2024, carregar2024, AnexoPayload, RespostaEnvio, Item2024, SituacaoEnvio,
 } from './lib/api';
 
-/** Protocolo em edição (null = criando um novo relatório). */
-interface ModoEdicao {
-  protocolo: string;
-  versao: number;
-}
+/**
+ * Protocolo em edição (null = criando um novo relatório). `rascunho` = o
+ * protocolo é um rascunho no servidor ainda não enviado; `titulo` = título da
+ * última versão gravada (para avisar se o autor trocar de ação).
+ */
+type ModoEdicao = EdicaoRascunho;
 const EdicaoContext = createContext<ModoEdicao | null>(null);
 const useEdicao = () => useContext(EdicaoContext);
 
@@ -60,8 +67,26 @@ const ROTULOS: Record<string, string> = {
   grade_ambiental: 'grade de impactos ambientais',
 };
 
-function listarCamposComErro(errs: Record<string, unknown>): string[] {
-  return Object.keys(errs).map((k) => ROTULOS[k] || k);
+const TITULO_SITUACAO: Record<SituacaoEnvio, string> = {
+  rascunho: 'Rascunho salvo!',
+  recebido: 'Relatório recebido!',
+  atualizado: 'Relatório atualizado!',
+};
+
+/** Aguarda o React pintar os erros antes de procurar o primeiro na tela. */
+function irParaPrimeiroErroAposRender() {
+  window.setTimeout(() => irParaPrimeiroErro(), 50);
+}
+
+function confirmarTituloAlterado(edicao: ModoEdicao | null, novoTitulo: string): boolean {
+  if (!edicao || !tituloMudou(edicao.titulo, novoTitulo)) return true;
+  return window.confirm(
+    `Você alterou o título de "${edicao.titulo}" para "${novoTitulo}".\n\n` +
+    'Cada ação ou tecnologia precisa do SEU PRÓPRIO relatório (protocolo). Se este é ' +
+    'outro trabalho, clique em Cancelar e use o botão "Usar estes dados como relatório ' +
+    'novo" no topo do formulário.\n\n' +
+    `Clique em OK apenas se for o MESMO trabalho do protocolo ${edicao.protocolo} com o título corrigido.`
+  );
 }
 
 export function App() {
@@ -69,6 +94,9 @@ export function App() {
     resolver: zodResolver(relatorioSchema),
     defaultValues: valoresPadrao as RelatorioInput,
     mode: 'onBlur',
+    // O foco no primeiro erro é feito por irParaPrimeiroErro, em ordem de
+    // leitura e alcançando também as grades (que não são campos registrados).
+    shouldFocusError: false,
   });
   const [anexos, setAnexos] = useState<AnexoPayload[]>([]);
   const [enviando, setEnviando] = useState(false);
@@ -126,6 +154,7 @@ export function App() {
   }, [metodos]);
 
   async function aoEnviar(dados: Relatorio) {
+    if (!confirmarTituloAlterado(edicao, dados.titulo)) return;
     setEnviando(true);
     setResultado(null);
     try {
@@ -144,7 +173,7 @@ export function App() {
           // o beforeunload não avisar falsamente após salvar e um debounce
           // pendente não regravar o rascunho recém-limpo.
           metodos.reset(metodos.getValues());
-          setEdicao({ protocolo: edicao.protocolo, versao: r.versao ?? edicao.versao + 1 });
+          setEdicao({ protocolo: edicao.protocolo, versao: r.versao ?? edicao.versao + 1, titulo: dados.titulo, rascunho: false });
           setAnexos([]);
         } else {
           metodos.reset(valoresPadrao as RelatorioInput);
@@ -159,7 +188,7 @@ export function App() {
     }
   }
 
-  function aoCarregar(protocolo: string, versao: number, dados: RelatorioInput) {
+  function aoCarregar(protocolo: string, versao: number, dados: RelatorioInput, status?: string) {
     // Carregar sobrescreve o rascunho (slot único). Se houver rascunho de um
     // relatório NOVO, confirma antes de descartá-lo — sua mera existência já
     // representa trabalho não enviado (o rascunho só é salvo quando há alteração),
@@ -173,7 +202,7 @@ export function App() {
     }
     limparRascunho();
     metodos.reset(dados);
-    setEdicao({ protocolo, versao });
+    setEdicao({ protocolo, versao, titulo: String(dados.titulo ?? ''), rascunho: status === 'rascunho' });
     setAnexos([]);
     setResultado(null);
     setRascunhoDe(null);
@@ -221,17 +250,70 @@ export function App() {
     setReaproveitado2024(false);
   }
 
-  function aoErroValidacao(errs: FieldErrors<RelatorioInput>) {
-    const campos = listarCamposComErro(errs as Record<string, unknown>);
-    setResultado({
-      ok: false,
-      erro: campos.length
-        ? `Há ${campos.length} item(ns) a corrigir: ${campos.join(', ')}.`
-        : 'Há campos inválidos. Revise o formulário.',
-      campos,
-    });
+  /**
+   * Salva o que já foi preenchido como RASCUNHO no servidor (só e-mail e título
+   * obrigatórios). O protocolo devolvido permite continuar de qualquer
+   * computador; o rascunho não conta no Balanço até o envio final.
+   */
+  async function aoSalvarRascunho() {
+    metodos.clearErrors();
+    setResultado(null);
+    const valores = semParceriasVazias(metodos.getValues());
+    const validado = rascunhoSchema.safeParse(valores);
+    if (!validado.success) {
+      validado.error.issues.forEach((issue) => {
+        metodos.setError(issue.path.join('.') as Path<RelatorioInput>, { type: 'manual', message: issue.message });
+      });
+      irParaPrimeiroErroAposRender();
+      return;
+    }
+    const dados = validado.data;
+    if (!confirmarTituloAlterado(edicao, dados.titulo)) return;
+
+    setEnviando(true);
+    try {
+      const r = await salvarRascunhoServidor(dados, anexos, edicao?.protocolo);
+      setResultado(r);
+      if (r.ok && r.protocolo) {
+        limparRascunho();
+        setRascunhoDe(null);
+        setReaproveitado2024(false);
+        metodos.reset(metodos.getValues());
+        setEdicao({ protocolo: r.protocolo, versao: r.versao ?? 1, titulo: dados.titulo, rascunho: true });
+        setAnexos([]);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (e) {
+      setResultado({ ok: false, erro: (e as Error).message });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  /**
+   * Desvincula o formulário do protocolo carregado, mantendo o que foi digitado:
+   * o próximo envio cria um relatório NOVO. Caminho certo para quem quer
+   * registrar OUTRA ação a partir de um relatório existente.
+   */
+  function usarComoNovo() {
+    setEdicao(null);
+    setAnexos([]);
+    setResultado(null);
+    setReaproveitado2024(false);
+    salvarRascunho(metodos.getValues(), null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  function aoErroValidacao() {
+    setResultado(null);
+    irParaPrimeiroErroAposRender();
+  }
+
+  // Pendências do envio: lidas do formState a cada render, então a lista
+  // encolhe sozinha conforme o autor corrige (revalidação onChange após submit).
+  const errosAtuais = Object.keys(metodos.formState.errors);
+  const tentouEnviar = metodos.formState.submitCount > 0;
 
   return (
     <FormProvider {...metodos}>
@@ -269,16 +351,40 @@ export function App() {
           </div>
         )}
 
-        {edicao && (
+        {edicao && edicao.rascunho && (
+          <div className="aviso-edicao aviso-rascunho">
+            <div>
+              <strong>Rascunho {edicao.protocolo} (v{edicao.versao}) salvo no servidor</strong>
+              <div>Ainda <strong>não foi enviado</strong> e não conta no Balanço Social. Continue preenchendo e use “Salvar rascunho” sempre que quiser; quando terminar, clique em <strong>“Enviar relatório”</strong>.</div>
+              <div className="campo-ajuda">Para continuar em outro computador, abra este formulário e use “Continuar um rascunho ou editar um relatório enviado” com o protocolo acima e o seu e-mail. Os anexos já salvos são mantidos.</div>
+            </div>
+            <div className="aviso-acoes">
+              <button type="button" className="secundario" onClick={usarComoNovo}>
+                Usar estes dados como relatório novo
+              </button>
+              <button type="button" className="secundario" onClick={cancelarEdicao}>
+                Fechar (começar do zero)
+              </button>
+            </div>
+          </div>
+        )}
+
+        {edicao && !edicao.rascunho && (
           <div className="aviso-edicao">
             <div>
               <strong>Editando o relatório {edicao.protocolo}</strong>
               <div>Versão atual: <strong>v{edicao.versao}</strong>. Ao salvar, será criada a versão <strong>v{edicao.versao + 1}</strong> (as anteriores são preservadas).</div>
               <div className="campo-ajuda">Os anexos enviados anteriormente são mantidos; envie novos arquivos apenas se quiser substituí-los.</div>
+              <div className="campo-ajuda"><strong>Vai registrar outra ação ou tecnologia?</strong> Não salve por cima deste protocolo: use “Usar estes dados como relatório novo”.</div>
             </div>
-            <button type="button" className="secundario" onClick={cancelarEdicao}>
-              Cancelar edição (novo relatório)
-            </button>
+            <div className="aviso-acoes">
+              <button type="button" className="secundario" onClick={usarComoNovo}>
+                Usar estes dados como relatório novo
+              </button>
+              <button type="button" className="secundario" onClick={cancelarEdicao}>
+                Cancelar edição (novo relatório)
+              </button>
+            </div>
           </div>
         )}
 
@@ -287,7 +393,7 @@ export function App() {
             <div>
               <strong>Rascunho recuperado</strong>
               <div>Preenchimento salvo automaticamente em {new Date(rascunhoDe).toLocaleString('pt-BR')}.</div>
-              <div className="campo-ajuda">Anexos não ficam no rascunho — adicione os arquivos novamente antes de enviar.</div>
+              <div className="campo-ajuda">Este rascunho fica só neste navegador e vale por 7 dias; anexos não ficam nele. Para guardar no servidor e continuar de qualquer computador, use “Salvar rascunho” no fim do formulário.</div>
             </div>
             <button type="button" className="secundario" onClick={descartarRascunho}>
               Descartar rascunho
@@ -297,17 +403,17 @@ export function App() {
 
         {resultado?.ok && (
           <div className="resultado-ok">
-            <strong>{resultado.versao && resultado.versao > 1 ? 'Relatório atualizado!' : 'Relatório recebido!'}</strong>
+            <strong>{TITULO_SITUACAO[resultado.situacao ?? (resultado.versao && resultado.versao > 1 ? 'atualizado' : 'recebido')]}</strong>
             <div>Protocolo: <code>{resultado.protocolo}</code>{resultado.versao ? <> · versão <strong>v{resultado.versao}</strong></> : null}</div>
             <div>{resultado.mensagem}</div>
-            {resultado.versao && resultado.versao === 1 && (
-              <div className="campo-ajuda">Guarde este protocolo: com ele e o seu e-mail você pode editar o relatório depois.</div>
+            {resultado.situacao !== 'atualizado' && (
+              <div className="campo-ajuda">Guarde este protocolo: com ele e o seu e-mail você pode continuar ou editar o relatório depois, de qualquer computador.</div>
             )}
           </div>
         )}
         {resultado && !resultado.ok && (
           <div className="resultado-erro">
-            <strong>Não foi possível enviar.</strong>
+            <strong>Não foi possível concluir.</strong>
             <div>{resultado.erro}</div>
           </div>
         )}
@@ -335,21 +441,52 @@ export function App() {
             <strong>Privacidade:</strong> os dados informados destinam-se à composição do
             Balanço Social 2025 do IDR-Paraná (LGPD, art. 7º, III — execução de política
             pública) e são acessados apenas pela equipe gestora do Balanço Social. O e-mail
-            identifica o autor do relatório e permite editá-lo pelo protocolo. Este
-            formulário é protegido por reCAPTCHA; aplicam-se a{' '}
-            <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Política de Privacidade</a> e
-            os <a href="https://policies.google.com/terms" target="_blank" rel="noreferrer">Termos de Serviço</a> do Google.
+            identifica o autor do relatório e permite editá-lo pelo protocolo.
           </p>
 
+          {tentouEnviar && errosAtuais.length > 0 && (
+            <div className="resultado-erro pendencias" role="alert">
+              <strong>
+                {errosAtuais.length === 1
+                  ? 'Falta 1 item para enviar o relatório.'
+                  : `Faltam ${errosAtuais.length} itens para enviar o relatório.`}
+              </strong>
+              <div>
+                Clique em um item para ir até ele.
+                {(!edicao || edicao.rascunho) && ' Se ainda não tem todas as informações, use “Salvar rascunho” e continue depois.'}
+              </div>
+              <ul className="lista-pendencias">
+                {errosAtuais.map((k) => (
+                  <li key={k}>
+                    <button type="button" className="botao-link" onClick={() => irParaCampo(k)}>
+                      {ROTULOS[k] || k}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="barra-acoes">
+            {(!edicao || edicao.rascunho) && (
+              <button type="button" className="secundario" onClick={aoSalvarRascunho} disabled={enviando}
+                title="Guarda o que já foi preenchido no servidor, sem enviar. Exige só e-mail e título.">
+                Salvar rascunho
+              </button>
+            )}
             <button type="submit" disabled={enviando}>
               {enviando
                 ? 'Enviando...'
-                : edicao
+                : edicao && !edicao.rascunho
                   ? `Salvar nova versão (v${edicao.versao + 1})`
                   : 'Enviar relatório'}
             </button>
           </div>
+          {(!edicao || edicao.rascunho) && (
+            <p className="campo-ajuda texto-direita">
+              “Salvar rascunho” guarda o progresso sem enviar (exige só e-mail e título). “Enviar relatório” exige todos os campos obrigatórios.
+            </p>
+          )}
         </form>
       </div>
 
@@ -382,7 +519,7 @@ function RecursosDownload() {
 function CarregarParaEditar({
   onCarregar,
 }: {
-  onCarregar: (protocolo: string, versao: number, dados: RelatorioInput) => void;
+  onCarregar: (protocolo: string, versao: number, dados: RelatorioInput, status?: string) => void;
 }) {
   const [protocolo, setProtocolo] = useState('');
   const [email, setEmail] = useState('');
@@ -399,7 +536,7 @@ function CarregarParaEditar({
     try {
       const r = await carregarRelatorio(protocolo, email);
       if (r.ok && r.dados) {
-        onCarregar(r.protocolo ?? protocolo.trim(), r.versao ?? 1, r.dados);
+        onCarregar(r.protocolo ?? protocolo.trim(), r.versao ?? 1, r.dados, r.status);
       } else {
         setErro(r.erro || 'Não foi possível carregar o relatório.');
       }
@@ -412,10 +549,11 @@ function CarregarParaEditar({
 
   return (
     <details className="carregar-editar">
-      <summary>Já enviou um relatório? Editar usando o protocolo</summary>
+      <summary>Continuar um rascunho ou editar um relatório enviado (protocolo)</summary>
       <p className="campo-ajuda">
         Informe o número do protocolo (ex.: <code>BS2025-...</code>) e o mesmo e-mail
-        usado no envio. Ao salvar, uma nova versão é criada e as anteriores são preservadas.
+        usado ao salvar. Rascunhos continuam de onde pararam; em relatórios já enviados,
+        ao salvar é criada uma nova versão e as anteriores são preservadas.
       </p>
       <div className="grid">
         <Field label="Protocolo">

@@ -151,16 +151,75 @@ function montarLinha(nomeAba, registro) {
 /**
  * Append-only versionado: SEMPRE acrescenta uma nova linha em `relatorios`.
  * Cada versão de um protocolo é uma linha distinta. Carimba criado_em com a
- * data/hora do servidor e força status='pendente_revisao'. A `versao` deve vir
- * no registro (1 no primeiro envio, max+1 a cada edição).
+ * data/hora do servidor e o status: STATUS_RASCUNHO quando pedido, senão
+ * 'pendente_revisao'. A `versao` deve vir no registro (1 no primeiro envio,
+ * max+1 a cada edição).
  */
-function appendRelatorio(ss, registro) {
+function appendRelatorio(ss, registro, status) {
   var aba = abaPorNome(ss, 'relatorios');
-  registro.criado_em = new Date();
-  registro.status = 'pendente_revisao';
-  registro.versao = registro.versao || 1;
-  aba.appendRow(montarLinha('relatorios', registro));
+  var linha = Object.assign({}, registro, {
+    criado_em: new Date(),
+    status: status === STATUS_RASCUNHO ? STATUS_RASCUNHO : 'pendente_revisao',
+    versao: registro.versao || 1
+  });
+  aba.appendRow(montarLinha('relatorios', linha));
   return { criado: true };
+}
+
+/**
+ * Status da linha de `relatorios` de um rascunho salvo pelo autor. Um protocolo
+ * cuja ÚLTIMA versão tem este status ainda não foi enviado: não conta no
+ * Balanço nem na contagem pública.
+ */
+var STATUS_RASCUNHO = 'rascunho';
+
+/** Linha (array) da ÚLTIMA versão de um protocolo, ou null. */
+function linhaDaUltimaVersao_(ss, protocolo) {
+  var aba = abaPorNome(ss, 'relatorios');
+  var dados = aba.getDataRange().getValues();
+  var protCol = SCHEMA.relatorios.indexOf('protocolo');
+  var verCol = SCHEMA.relatorios.indexOf('versao');
+  var melhor = null;
+  var melhorVer = 0;
+  for (var i = 1; i < dados.length; i++) {
+    if (String(dados[i][protCol]) !== String(protocolo)) continue;
+    var v = versaoEfetiva(dados[i][verCol]);
+    if (v >= melhorVer) { melhorVer = v; melhor = dados[i]; }
+  }
+  return melhor;
+}
+
+/** Status da última versão de um protocolo ('' se não existe). */
+function statusDaUltimaVersao(ss, protocolo) {
+  var linha = linhaDaUltimaVersao_(ss, protocolo);
+  return linha ? String(linha[SCHEMA.relatorios.indexOf('status')] || '') : '';
+}
+
+/**
+ * Há registro (qualquer protocolo/versão) com o mesmo e-mail e o mesmo título
+ * criado nos últimos `minutos`? Detecta reenvio acidental (duplo clique,
+ * timeout seguido de novo envio) sem barrar relatórios de OUTRAS ações.
+ */
+function registroRecenteMesmoTitulo(ss, email, titulo, minutos) {
+  var aba = abaPorNome(ss, 'relatorios');
+  var dados = aba.getDataRange().getValues();
+  var C = SCHEMA.relatorios;
+  var emailCol = C.indexOf('email');
+  var tituloCol = C.indexOf('titulo');
+  var criadoCol = C.indexOf('criado_em');
+  var emailN = normalizarEmail(email);
+  var tituloN = chaveTitulo(titulo);
+  var corte = Date.now() - minutos * 60000;
+  for (var i = dados.length - 1; i >= 1; i--) {
+    var criado = dados[i][criadoCol];
+    var ms = criado && criado.getTime ? criado.getTime() : 0;
+    if (ms < corte) continue;
+    if (normalizarEmail(dados[i][emailCol]) === emailN &&
+        chaveTitulo(dados[i][tituloCol]) === tituloN) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -329,7 +388,7 @@ function lerRelatorioCompleto(ss, protocolo, versao) {
   });
   dados_form.econ_detalhe = econPadrao;
 
-  return { versao: ver, dados: dados_form };
+  return { versao: ver, status: String(r.status || ''), dados: dados_form };
 }
 
 function registrarLog(ss, registro) {
@@ -372,21 +431,27 @@ function calcularIndice(itensGrade) {
  * Resumo PÚBLICO mínimo: apenas a contagem de relatórios. Nenhum dado
  * sensível é exposto (sem e-mails, sem títulos, sem anexos).
  * Conta protocolos DISTINTOS — o modelo é append-only versionado (uma linha
- * por versão), então contar linhas inflaria o total a cada edição.
+ * por versão), então contar linhas inflaria o total a cada edição. Protocolos
+ * cuja última versão é rascunho ainda não foram enviados e não entram.
  */
 function lerResumoPublico() {
   var ss = abrirPlanilha();
   var aba = abaPorNome(ss, 'relatorios');
   var dados = aba.getDataRange().getValues();
   var protCol = SCHEMA.relatorios.indexOf('protocolo');
-  var protocolos = {};
+  var verCol = SCHEMA.relatorios.indexOf('versao');
+  var statusCol = SCHEMA.relatorios.indexOf('status');
+  var ultima = {}; // protocolo → { ver, status }
   for (var i = 1; i < dados.length; i++) {
     var p = dados[i][protCol];
-    if (p) protocolos[String(p)] = true;
+    if (!p) continue;
+    var v = versaoEfetiva(dados[i][verCol]);
+    var atual = ultima[String(p)];
+    if (!atual || v >= atual.ver) ultima[String(p)] = { ver: v, status: String(dados[i][statusCol] || '') };
   }
   var total = 0;
-  for (var k in protocolos) {
-    if (protocolos.hasOwnProperty(k)) total++;
+  for (var k in ultima) {
+    if (ultima.hasOwnProperty(k) && ultima[k].status !== STATUS_RASCUNHO) total++;
   }
   return { total: total };
 }
