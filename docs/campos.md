@@ -279,5 +279,4 @@ planilha, mas o formulário não oferece esse upload).
   (`NA` conta como resposta); nenhum coeficiente desconhecido.
 - `parcerias` e `econ_detalhe` são opcionais; valores numéricos ≥ 0 e
   percentuais em [0, 100]. Anexos são opcionais.
-- reCAPTCHA v3 válido (token + action + hostname verificados no servidor) e
-  `origin` autorizado.
+- `origin` autorizado.

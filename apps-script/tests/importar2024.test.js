@@ -116,7 +116,7 @@ test('relatório de 2024 pré-preenchido só falta as conclusões (grade complet
   // Preenche o último coeficiente de renda para a grade social ficar completa.
   const m = mapear(env, { rendaUltimo: '1' });
   const r = env.post(Object.assign(
-    { acao: 'enviar', origin: ORIGIN_PADRAO, recaptcha_token: 'relatorio_bs' },
+    { acao: 'enviar', origin: ORIGIN_PADRAO },
     m.dados
   ));
   assert.equal(r._status, 400, JSON.stringify(r));
@@ -147,7 +147,7 @@ function seedImport2024(env) {
 }
 
 function req(env, corpo) {
-  return env.post(Object.assign({ origin: ORIGIN_PADRAO, recaptcha_token: 'carregar_bs' }, corpo));
+  return env.post(Object.assign({ origin: ORIGIN_PADRAO }, corpo));
 }
 
 test('listar2024 devolve só os relatórios do próprio e-mail', () => {

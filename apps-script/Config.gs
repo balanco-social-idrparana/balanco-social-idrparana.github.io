@@ -6,10 +6,8 @@
  *   SHEET_ID            ID da planilha (banco)
  *   DRIVE_FOLDER_ID     Pasta-raiz dos anexos
  *   BACKUP_FOLDER_ID    Pasta de backups semanais
- *   RECAPTCHA_SECRET    Chave secreta do reCAPTCHA v3
  *   ALLOWED_ORIGIN      https://balanco-social-idrparana.github.io
  *   IP_HASH_SALT        Sal aleatório p/ hashear IPs no log de auditoria
- *   RECAPTCHA_MIN_SCORE (opcional) sobrescreve o corte do reCAPTCHA sem deploy
  *   RATE_GLOBAL_HOURLY  (opcional) teto global de envios/hora sem deploy
  *   RATE_GLOBAL_LOAD_HOURLY (opcional) teto global de consultas/hora sem deploy
  *   CONFIRMAR_LIMPEZA   (efêmera) guarda exigida por limparDadosDeTeste (Setup.gs)
@@ -59,16 +57,6 @@ var LIMITS = {
   // Teto global SEPARADO para salvamentos de rascunho: salvar o progresso com
   // frequência não pode esgotar a cota dos envios finais de todos.
   RATE_GLOBAL_RASCUNHO_HOURLY: lerLimiteOpcional_('RATE_GLOBAL_RASCUNHO_HOURLY', 600),
-  // reCAPTCHA v3: corte deliberadamente baixo (0.1) — em rede corporativa
-  // (muitos usuários reais atrás de um mesmo IP/proxy) o v3 atribui notas
-  // baixas e um corte alto reprovava pessoas REAIS. O score é tratado como
-  // sinal fraco; as defesas efetivas são: token válido + action + hostname
-  // verificados no servidor e os rate-limits (inclusive globais). Ajustável
-  // sem deploy via Script Property 'RECAPTCHA_MIN_SCORE'.
-  RECAPTCHA_MIN_SCORE: (function () {
-    var v = parseFloat(PropertiesService.getScriptProperties().getProperty('RECAPTCHA_MIN_SCORE'));
-    return isNaN(v) ? 0.1 : v;
-  })(),
   BACKUP_RETENCAO_SEMANAS: 8,             // backups mais antigos vão para a lixeira
   CACHE_GET_SECONDS: 300,
   ALLOWED_MIME: [

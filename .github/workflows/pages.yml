@@ -36,16 +36,13 @@ jobs:
       - name: Validar secrets do build
         env:
           API: ${{ secrets.VITE_API_URL }}
-          KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
         run: |
           test -n "$API" || { echo "::error::secret VITE_API_URL ausente/vazio"; exit 1; }
-          test -n "$KEY" || { echo "::error::secret VITE_RECAPTCHA_SITE_KEY ausente/vazio"; exit 1; }
 
       - name: Build form
         working-directory: form
         env:
           VITE_API_URL: ${{ secrets.VITE_API_URL }}
-          VITE_RECAPTCHA_SITE_KEY: ${{ secrets.VITE_RECAPTCHA_SITE_KEY }}
           BASE_URL: /form/
         run: npm run build
 

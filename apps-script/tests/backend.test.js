@@ -45,7 +45,6 @@ test('carregar devolve o relatório completo para o autor (round-trip)', () => {
     protocolo: envio.protocolo,
     email: 'servidor@idr.pr.gov.br',
     origin: ORIGIN_PADRAO,
-    recaptcha_token: 'carregar_bs',
   });
   assert.equal(r._status, 200, JSON.stringify(r));
   assert.equal(r.dados.resumo, 'Resumo para round-trip.');
@@ -64,7 +63,6 @@ test('carregar com e-mail de outra pessoa devolve 404 indistinguível', () => {
     protocolo: envio.protocolo,
     email: 'curioso@outro.com',
     origin: ORIGIN_PADRAO,
-    recaptcha_token: 'carregar_bs',
   });
   assert.equal(r._status, 404);
 });
@@ -116,12 +114,9 @@ test('origem não permitida → 403', () => {
   assert.equal(r._status, 403);
 });
 
-test('reCAPTCHA removido: envio sem token ou com score baixo é aceito', () => {
+test('envio sem token anti-bot é aceito (reCAPTCHA removido)', () => {
   const env = criarAmbiente();
-  assert.equal(env.post(payloadValido(env, { recaptcha_token: '' }))._status, 200);
-  const env2 = criarAmbiente();
-  env2.ctx.__fetchMock = () => { throw new Error('siteverify não deveria ser chamado'); };
-  assert.equal(env2.post(payloadValido(env2))._status, 200);
+  assert.equal(env.post(payloadValido(env))._status, 200);
 });
 
 test('campo acima do teto server-side → 400 apontando o campo', () => {
@@ -239,7 +234,6 @@ test('teto global de consultas (carregar) → 429', () => {
     protocolo: 'BS2025-20260101-000000-1234',
     email: 'a@b.com',
     origin: ORIGIN_PADRAO,
-    recaptcha_token: 'carregar_bs',
   });
   assert.equal(r._status, 429);
 });

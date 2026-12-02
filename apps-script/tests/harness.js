@@ -160,7 +160,6 @@ function criarAmbiente(opcoes) {
     SHEET_ID: 'sheet1',
     DRIVE_FOLDER_ID: pastaAnexos.getId(),
     BACKUP_FOLDER_ID: pastaBackup.getId(),
-    RECAPTCHA_SECRET: 'segredo-teste',
     ALLOWED_ORIGIN: ORIGIN_PADRAO,
     IP_HASH_SALT: 'sal-teste',
   }, opcoes.props || {});
@@ -241,22 +240,6 @@ function criarAmbiente(opcoes) {
         getContent() { return this._conteudo; },
       }),
     },
-    UrlFetchApp: {
-      fetch: (url, params) => {
-        if (sandbox.__fetchMock) return sandbox.__fetchMock(url, params);
-        // Convenção dos testes: o token enviado É a action que o "cliente"
-        // executou; o mock a devolve como action verificada pelo Google.
-        const token = params && params.payload && params.payload.response;
-        const corpo = {
-          success: Boolean(token),
-          score: 0.9,
-          action: token,
-          hostname: HOST_PADRAO,
-        };
-        return { getContentText: () => JSON.stringify(corpo) };
-      },
-    },
-    __fetchMock: null,
   };
 
   vm.createContext(sandbox);
@@ -307,7 +290,6 @@ function payloadValido(env, extras) {
   const base = {
     acao: 'enviar',
     origin: ORIGIN_PADRAO,
-    recaptcha_token: 'relatorio_bs',
     email: 'servidor@idr.pr.gov.br',
     responsavel: 'Fulano de Tal',
     titulo: 'Tecnologia X',

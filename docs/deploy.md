@@ -47,7 +47,6 @@ por `configurarRecursos` (ou no primeiro envio), conforme o esquema em
    - `SHEET_ID` — ID da planilha (passo 1.1).
    - `DRIVE_FOLDER_ID` — ID da pasta de anexos (passo 1.2).
    - `BACKUP_FOLDER_ID` — ID da pasta de backups (passo 1.3).
-   - `RECAPTCHA_SECRET` — secret key do reCAPTCHA v3 (passo 3).
    - `ALLOWED_ORIGIN` = `https://balanco-social-idrparana.github.io`
    - `IP_HASH_SALT` — string aleatória de 32+ caracteres (usada para anonimizar
      o IP no `_log`).
@@ -77,12 +76,7 @@ lista nenhum arquivo de `tests/`.
 
 ### Como o backend defende o envio
 
-A submissão é append-only: o `doPost` verifica o reCAPTCHA v3 **no servidor** —
-token + action (`relatorio_bs` em envio/edição; `carregar_bs` nas leituras:
-carregar, `listar2024` e `carregar2024`) + hostname. O corte de score é deliberadamente baixo (**0.1**): em rede
-corporativa (muitos usuários reais atrás do mesmo IP/proxy) um corte alto
-reprovava pessoas reais; é ajustável sem deploy via Script Property
-`RECAPTCHA_MIN_SCORE`. Completam a defesa: `origin` como fricção leve,
+A submissão é append-only. A defesa é: `origin` como fricção leve,
 rate-limits por e-mail/IP + **tetos globais por hora** (padrão 150 envios/h e
 600 consultas/h no app inteiro, em janela horária fixa; ajustáveis sem deploy
 via Script Properties `RATE_GLOBAL_HOURLY` / `RATE_GLOBAL_LOAD_HOURLY` — suba-os
@@ -95,19 +89,13 @@ verificação de unicidade) e acrescenta uma linha em `relatorios`. A
 edição (`acao: 'editar'`) acrescenta uma **nova versão** do mesmo protocolo; as
 abas filhas são regravadas por (`protocolo`, `versao`), preservando o histórico.
 
-## 3. reCAPTCHA v3
+## 3. reCAPTCHA (removido)
 
-1. Acesse <https://www.google.com/recaptcha/admin/create>.
-2. Tipo: **reCAPTCHA v3**.
-3. Domínios: `balanco-social-idrparana.github.io` e `localhost` (para desenvolvimento).
-4. Anote:
-   - **Site key** (pública) → vai para o frontend como `VITE_RECAPTCHA_SITE_KEY`.
-   - **Secret key** → vai para o Apps Script como `RECAPTCHA_SECRET` (passo 2.4).
-5. O frontend executa o reCAPTCHA com as actions `relatorio_bs` (envio/edição) e
-   `carregar_bs` (carregar para editar); o backend valida action, hostname e
-   score. O formulário exibe, acima do botão de envio, um aviso de privacidade
-   com a atribuição do reCAPTCHA (links para a Política de Privacidade e os
-   Termos do Google).
+O reCAPTCHA v3 foi removido em 2026-12: barrava envios legítimos (score baixo
+em rede corporativa e script do Google bloqueado em algumas redes). Não há
+chave a configurar. Em deployments antigos, as Script Properties
+`RECAPTCHA_SECRET` / `RECAPTCHA_MIN_SCORE` e o secret do GitHub
+`VITE_RECAPTCHA_SITE_KEY` podem ser apagados.
 
 ## 4. GitHub (frontend + Pages)
 
@@ -119,7 +107,6 @@ formulário em `https://balanco-social-idrparana.github.io/form/`.
 2. *Settings → Pages → Source: **GitHub Actions***.
 3. *Settings → Secrets and variables → Actions → New repository secret*:
    - `VITE_API_URL` = URL `/exec` do passo 2.5.
-   - `VITE_RECAPTCHA_SITE_KEY` = site key do passo 3.4.
 4. *Settings → Branches → Branch protection rule* em `main`: exigir PR, exigir
    o status check **CI / build** (job `build` de `.github/workflows/ci.yml`,
    que roda build + testes do form e do backend + `npm audit` em `pull_request`
@@ -167,8 +154,7 @@ Depois de importado, o recurso não depende mais da planilha original.
    (e-mails ausentes, registros truncados). É **idempotente**: reexecutar
    reescreve a aba do zero.
 4. *Implantar → Gerenciar implantações → Editar → Nova versão* (reaproveita a URL
-   `/exec`). No reCAPTCHA admin nada muda (as ações `listar2024`/`carregar2024`
-   usam a action `carregar_bs`, já registrada). Rebuild/redeploy do frontend.
+   `/exec`). Rebuild/redeploy do frontend.
 
 O que **não** é importado (o autor completa no formulário de 2025): as conclusões
 social e ambiental, as parcerias (em 2024 eram texto livre; em 2025 é lista
@@ -218,8 +204,7 @@ Para um banco que já tinha dados antes do versionamento:
    `versao` em branco e são tratadas como **v1**.
 3. *Implantar → Gerenciar implantações → Editar → Nova versão* (reaproveita a URL
    `/exec`, não muda o `VITE_API_URL`).
-4. No reCAPTCHA admin, nenhuma mudança é necessária (a action `carregar_bs` usa a
-   mesma chave). Rebuild/redeploy do frontend pelo GitHub Actions.
+4. Rebuild/redeploy do frontend pelo GitHub Actions.
 
 ## 6.2 Mudança de escopo OAuth (`auth/drive` → `auth/drive.file`)
 

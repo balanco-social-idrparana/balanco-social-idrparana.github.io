@@ -131,7 +131,7 @@ describe('reaproveitamento de 2024', () => {
 describe('enviarRelatorio: guarda de MAX_ANEXOS (espelha o backend)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('recusa mais de 10 anexos antes de tocar reCAPTCHA/rede', async () => {
+  it('recusa mais de 10 anexos antes de tocar a rede', async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
     const anexos = Array.from({ length: MAX_ANEXOS + 1 }, (_, i) => anexoFake(`f${i}.pdf`));

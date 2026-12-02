@@ -1,7 +1,7 @@
 /**
  * Setup.gs — execute UMA VEZ (menu Executar > configurarRecursos) para criar a
  * planilha-banco, as pastas no Drive e definir as Script Properties.
- * Idempotente: não recria recursos já configurados e PRESERVA RECAPTCHA_SECRET.
+ * Idempotente: não recria recursos já configurados.
  * Reexecutar após mudanças de schema atualiza os cabeçalhos das abas (sem dados
  * existentes a coluna é só reescrita) e cria as abas novas.
  */
@@ -44,7 +44,7 @@ function configurarRecursos() {
   Logger.log('DRIVE_FOLDER_ID = ' + pastaAnexos.getId());
   Logger.log('BACKUP_FOLDER_ID = ' + pastaBackup.getId());
   Logger.log('Planilha (banco): ' + ss.getUrl());
-  Logger.log('OK. Defina RECAPTCHA_SECRET (se ainda não fez) e publique/atualize o app da Web.');
+  Logger.log('OK. Publique/atualize o app da Web.');
   return 'configurado';
 }
 

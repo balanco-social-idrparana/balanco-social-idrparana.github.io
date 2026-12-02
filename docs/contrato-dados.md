@@ -17,12 +17,11 @@ frontend (`form/src/schema/relatorio.ts`) e o schema da planilha
 > (remover as linhas do protocolo em todas as abas + anexos no Drive; backups
 > expiram em 8 semanas pela rotação automática).
 >
-> Defesa anti-abuso: reCAPTCHA v3 (`recaptcha_token`) verificado no servidor
-> (token + action + hostname; corte 0.1, ajustável via Script Property
-> `RECAPTCHA_MIN_SCORE`) + `origin` como fricção leve + rate-limits por
+> Defesa anti-abuso: `origin` como fricção leve + rate-limits por
 > e-mail/IP com tetos globais (150 envios/h e 600 consultas/h no app inteiro) +
 > validação estrita de domínio/grades + magic bytes nos anexos + escape
-> anti-fórmula + `LockService`.
+> anti-fórmula + `LockService`. (O reCAPTCHA v3 foi removido em 2026-12 porque
+> barrava envios legítimos.)
 
 ## Identificação do relatório
 
@@ -68,8 +67,8 @@ Ações do `doPost` (campo `acao` no payload, default `enviar`):
   2025 (não entra em modo edição; ao enviar gera protocolo novo). Gate por
   e-mail; `id`/e-mail divergente → `404`.
 
-As três leituras (`carregar`, `listar2024`, `carregar2024`) usam a action
-reCAPTCHA `carregar_bs` e o mesmo rate-limit de leitura (anti-enumeração).
+As três leituras (`carregar`, `listar2024`, `carregar2024`) usam o mesmo
+rate-limit de leitura (anti-enumeração).
 
 As gravações (`enviar`, `editar`, `rascunho`) respondem
 `{ ok, protocolo, versao, situacao, mensagem }`, com `situacao` ∈
@@ -184,7 +183,6 @@ Todos os escalares acima (exceto os gerados pelo backend) + arrays:
   "grade_ambiental": [{ "aspecto":"eficiencia", "coeficiente":"Uso de energia", "valor":"NA" }, ...],
   "publicacoes": "...",
   "anexos": [{ "tipo":"foto_documento", "nome":"...", "mime":"...", "base64":"..." }, ...],
-  "recaptcha_token": "...",
   "origin": "https://balanco-social-idrparana.github.io"
 }
 ```
@@ -209,7 +207,6 @@ Todos os escalares acima (exceto os gerados pelo backend) + arrays:
   anexos** por envio, **10 MB** por arquivo e **32 MB decodificados** no total
   do envio (o payload base64 em JSON fica ~33% maior e precisa caber no teto
   prático de ~50 MB por requisição do Apps Script).
-- reCAPTCHA v3 verificado no servidor: token válido + action + **hostname**.
 - Rate-limits: por e-mail/IP e **tetos globais** (150 envios/edições/h e 600
   consultas/h no app inteiro) — exceder qualquer um responde `429`. O limite
   por e-mail só é **consumido após o sucesso da gravação** (uma submissão

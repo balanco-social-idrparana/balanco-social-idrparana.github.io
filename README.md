@@ -32,20 +32,18 @@ URL pública alvo: <https://balanco-social-idrparana.github.io> — o formulári
 - **Continuidade com a stack atual**: substitui um Google Form mantendo Sheets
   como base de dados, familiar às equipes.
 - **Auditável**: o código é todo público; o que é sensível (ID da planilha, ID
-  das pastas do Drive, chave secreta do reCAPTCHA) vive no `PropertiesService`
+  das pastas do Drive, sal do hash de IP) vive no `PropertiesService`
   do Apps Script, fora do Git.
 
 ## Segurança (resumo — detalhes em `docs/deploy.md`)
 
 - Planilha e pastas do Drive **restritas** (não compartilhadas por link).
 - IDs e segredos (`SHEET_ID`, `DRIVE_FOLDER_ID`, `BACKUP_FOLDER_ID`,
-  `RECAPTCHA_SECRET`, `ALLOWED_ORIGIN`, `IP_HASH_SALT`) ficam no Script
+  `ALLOWED_ORIGIN`, `IP_HASH_SALT`) ficam no Script
   Properties do Apps Script.
-- `doPost` verifica o reCAPTCHA v3 **no servidor** (token + action +
-  hostname; corte 0.1 deliberadamente baixo por causa de rede corporativa,
-  ajustável via Script Property `RECAPTCHA_MIN_SCORE`), usa `origin` como
-  fricção leve e aplica rate-limits por e-mail/IP + **tetos globais**
-  (150 envios/h e 600 consultas/h no app inteiro).
+- `doPost` usa `origin` como fricção leve e aplica rate-limits por e-mail/IP + **tetos globais**
+  (150 envios/h e 600 consultas/h no app inteiro). O reCAPTCHA v3 foi
+  removido em 2026-12 porque barrava envios legítimos.
 - Validação estrita de domínio/grades, magic bytes nos anexos, escape
   anti-fórmula e `LockService` na gravação.
 - Backups semanais com rotação automática (cópias com mais de 8 semanas vão
@@ -91,7 +89,6 @@ npm run dev
 Variáveis necessárias (em `form/.env.local`):
 
 - `VITE_API_URL` — URL pública (`/exec`) do Web App do Apps Script.
-- `VITE_RECAPTCHA_SITE_KEY` — site key (pública) do reCAPTCHA v3.
 
 Scripts disponíveis (`form/`):
 
@@ -105,5 +102,5 @@ Scripts disponíveis (`form/`):
 - **Campos do formulário e abas da planilha**: [`docs/campos.md`](docs/campos.md).
 - **Contrato de dados (fonte de verdade dos nomes de campo)**:
   [`docs/contrato-dados.md`](docs/contrato-dados.md).
-- **Publicação (planilha, Drive, Apps Script, reCAPTCHA, GitHub Pages)**:
+- **Publicação (planilha, Drive, Apps Script, GitHub Pages)**:
   [`docs/deploy.md`](docs/deploy.md).

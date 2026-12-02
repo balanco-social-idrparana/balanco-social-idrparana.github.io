@@ -9,7 +9,6 @@ function rascunhoMinimo(extras) {
   return Object.assign({
     acao: 'rascunho',
     origin: ORIGIN_PADRAO,
-    recaptcha_token: 'relatorio_bs',
     email: EMAIL,
     titulo: 'Tecnologia em andamento',
   }, extras || {});
@@ -23,7 +22,7 @@ function statusDaLinha(env, i) {
 function carregar(env, protocolo, email) {
   return env.post({
     acao: 'carregar', protocolo, email: email || EMAIL,
-    origin: ORIGIN_PADRAO, recaptcha_token: 'carregar_bs',
+    origin: ORIGIN_PADRAO,
   });
 }
 

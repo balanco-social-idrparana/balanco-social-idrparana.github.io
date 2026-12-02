@@ -124,8 +124,7 @@ function doPost(e) {
     //    servidores e derrubava envios LEGÍTIMOS com "requisição inválida". Como
     //    não havia sinal de bots e as demais defesas cobrem o caso, o honeypot
     //    foi desativado.
-
-    // 3. reCAPTCHA v3 REMOVIDO (2026-12). Barrava envios legítimos (score baixo
+    // 3. reCAPTCHA v3 REMOVIDO (2026-12): barrava envios legítimos (score baixo
     //    / script do Google bloqueado na rede). Defesas ativas: origin + rate-limit.
 
     // 4. Dispatch.
@@ -313,8 +312,8 @@ function processarEnvio(corpo, ipHash, acao) {
       }
     }
     // Teto GLOBAL por hora — freio real contra spam. Consome na checagem (só
-    // payloads válidos chegam aqui; validação e reCAPTCHA já passaram), logo
-    // não é exaurível por floods de lixo. e-mail/IP são contornáveis; este não.
+    // payloads válidos chegam aqui; a validação já passou), logo floods de lixo
+    // não o consomem. e-mail/IP são contornáveis; este não.
     // Rascunhos têm contador global próprio: salvar progresso não consome a
     // cota dos envios finais.
     var chaveGlobal = (rascunho ? 'rl:globalrasc:' : 'rl:global:') + h;
